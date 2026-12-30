@@ -26,8 +26,8 @@ export function PublicNavbar() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 dark:border-[#1E3355] bg-white/90 dark:bg-[#020617]/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6">
-        <Logo href="/" />
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-3.5">
+        <Logo href="/" size="sm" />
 
         <nav className="hidden md:flex items-center gap-6">
           {navLinks.map((item) => {
@@ -48,21 +48,23 @@ export function PublicNavbar() {
           })}
         </nav>
 
-        <div className="flex items-center gap-2.5">
-          <LanguageToggle />
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="hidden sm:block">
+            <LanguageToggle />
+          </div>
 
           <button
             type="button"
             onClick={toggleTheme}
             aria-label="Toggle theme"
-            className="rounded-lg border border-slate-200 dark:border-[#1E3355] p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#0B1736]"
+            className="rounded-lg border border-slate-200 dark:border-[#1E3355] p-1.5 sm:p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#0B1736]"
           >
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
 
           <Link
             href="/login"
-            className="hidden sm:inline-flex items-center rounded-lg bg-sky-600 dark:bg-[#00BFFF] px-4 py-2 text-sm font-semibold text-white dark:text-slate-950 hover:opacity-90 transition-opacity"
+            className="inline-flex items-center whitespace-nowrap rounded-lg bg-sky-600 dark:bg-[#00BFFF] px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-semibold text-white dark:text-slate-950 hover:opacity-90 transition-opacity"
           >
             {dict.nav.login}
           </Link>
@@ -71,7 +73,7 @@ export function PublicNavbar() {
             type="button"
             onClick={() => setMobileOpen(!mobileOpen)}
             aria-label="Toggle navigation menu"
-            className="md:hidden rounded-lg border border-slate-200 dark:border-[#1E3355] p-2 text-slate-600 dark:text-slate-300"
+            className="md:hidden rounded-lg border border-slate-200 dark:border-[#1E3355] p-1.5 text-slate-600 dark:text-slate-300"
           >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -90,13 +92,9 @@ export function PublicNavbar() {
               {dict.nav[item.key]}
             </Link>
           ))}
-          <Link
-            href="/login"
-            onClick={() => setMobileOpen(false)}
-            className="block rounded-lg bg-sky-600 dark:bg-[#00BFFF] px-3 py-2.5 text-center text-sm font-semibold text-white dark:text-slate-950"
-          >
-            {dict.nav.login}
-          </Link>
+          <div className="pt-2 border-t border-slate-200 dark:border-[#1E3355] sm:hidden">
+            <LanguageToggle />
+          </div>
         </div>
       )}
     </header>
