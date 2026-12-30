@@ -169,23 +169,25 @@ export async function generateReceiptPDF(receiptId: string): Promise<Buffer> {
   });
 
   if (!receipt.pdfStorageKey) {
-    try {
-      const storageKey = `receipts/${receipt.receiptCode}.pdf`;
-      await uploadFile({
-        key: storageKey,
-        body: pdfBuffer,
-        contentType: "application/pdf",
+    const storageKey = `receipts/${receipt.receiptCode}.pdf`;
+    // Cache PDF in R2 asynchronously so email/download responds immediately
+    void uploadFile({
+      key: storageKey,
+      body: pdfBuffer,
+      contentType: "application/pdf",
+    })
+      .then(() =>
+        prisma.receipt.update({
+          where: { id: receipt.id },
+          data: {
+            pdfStorageKey: storageKey,
+            pdfSizeBytes: pdfBuffer.byteLength,
+          },
+        })
+      )
+      .catch((err) => {
+        console.error("[receipt] Failed to cache PDF in storage:", err);
       });
-      await prisma.receipt.update({
-        where: { id: receipt.id },
-        data: {
-          pdfStorageKey: storageKey,
-          pdfSizeBytes: pdfBuffer.byteLength,
-        },
-      });
-    } catch (err) {
-      console.error("[receipt] Failed to cache PDF in storage:", err);
-    }
   }
 
   return pdfBuffer;

@@ -186,60 +186,71 @@ export async function settleCapturedPayment(params: {
 }) {
   const year = getCurrentYearIST();
 
-  const result = await prisma.$transaction(async (tx) => {
-    const payment = await tx.payment.findUnique({
+  // Pre-fetch payment + generate sequence codes in parallel (cuts ~4 round-trips from tx).
+  const [prePayment, receiptCode, ledgerCode] = await Promise.all([
+    prisma.payment.findUnique({
       where: { id: params.paymentId },
       include: { bill: true, tenant: true, receipt: true },
-    });
-    if (!payment) throw new Error("Payment not found");
-    if (payment.status === "CAPTURED" && payment.receipt) {
-      return { payment, receipt: payment.receipt, alreadySettled: true };
-    }
+    }),
+    nextSequenceCode(prisma, `SB-RCP-${year}`),
+    nextSequenceCode(prisma, "SB-LED"),
+  ]);
 
-    const updatedPayment = await tx.payment.update({
-      where: { id: payment.id },
-      data: {
-        status: "CAPTURED",
-        allocatedAmountPaise: payment.amountPaise,
-        gatewayPaymentId: params.gatewayPaymentId ?? payment.gatewayPaymentId,
-        gatewaySignature: params.gatewaySignature ?? payment.gatewaySignature,
-        verifiedById: params.actorId,
-      },
-    });
+  if (!prePayment) throw new Error("Payment not found");
+  if (prePayment.status === "CAPTURED" && prePayment.receipt) {
+    return { payment: prePayment, receipt: prePayment.receipt };
+  }
 
-    const receiptCode = await nextSequenceCode(tx, `SB-RCP-${year}`);
-
-    if (payment.bill) {
-      const allocationResult = applyPaymentToBalance(
-        payment.bill.totalPayablePaise,
-        payment.bill.paidAmountPaise,
-        payment.amountPaise
-      );
-
-      await tx.paymentAllocation.create({
-        data: {
-          paymentId: payment.id,
-          billId: payment.bill.id,
-          amountPaise: payment.amountPaise,
-        },
-      });
-
-      // Cascade payment FIFO (oldest-first) to any prior unpaid bills for the same
-      // tenancy whose balances were carried forward into this bill's previousOutstandingPaise.
-      const clearedPriorPeriods: string[] = [];
-      if (payment.bill.previousOutstandingPaise > 0) {
-        const priorUnpaidBills = await tx.bill.findMany({
+  // Pre-fetch prior unpaid bills outside the transaction if needed.
+  const priorUnpaidBills =
+    prePayment.bill && prePayment.bill.previousOutstandingPaise > 0
+      ? await prisma.bill.findMany({
           where: {
-            tenancyId: payment.bill.tenancyId,
-            id: { not: payment.bill.id },
-            createdAt: { lt: payment.bill.createdAt },
+            tenancyId: prePayment.bill.tenancyId,
+            id: { not: prePayment.bill.id },
+            createdAt: { lt: prePayment.bill.createdAt },
             status: { in: ["UNPAID", "PARTIALLY_PAID", "OVERDUE", "PUBLISHED"] },
             balancePaise: { gt: 0 },
           },
           orderBy: { createdAt: "asc" },
-        });
+        })
+      : [];
 
-        let remainingToCascade = payment.amountPaise;
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const updatedPayment = await tx.payment.update({
+        where: { id: prePayment.id },
+        data: {
+          status: "CAPTURED",
+          allocatedAmountPaise: prePayment.amountPaise,
+          gatewayPaymentId: params.gatewayPaymentId ?? prePayment.gatewayPaymentId,
+          gatewaySignature: params.gatewaySignature ?? prePayment.gatewaySignature,
+          verifiedById: params.actorId,
+        },
+      });
+
+      const billOps: Promise<unknown>[] = [];
+
+      if (prePayment.bill) {
+        const allocationResult = applyPaymentToBalance(
+          prePayment.bill.totalPayablePaise,
+          prePayment.bill.paidAmountPaise,
+          prePayment.amountPaise
+        );
+
+        billOps.push(
+          tx.paymentAllocation.create({
+            data: {
+              paymentId: prePayment.id,
+              billId: prePayment.bill.id,
+              amountPaise: prePayment.amountPaise,
+            },
+          })
+        );
+
+        // Cascade payment FIFO (oldest-first) to any prior unpaid bills
+        const clearedPriorPeriods: string[] = [];
+        let remainingToCascade = prePayment.amountPaise;
         for (const priorBill of priorUnpaidBills) {
           if (remainingToCascade <= 0) break;
           const applyPaise = Math.min(remainingToCascade, priorBill.balancePaise);
@@ -251,107 +262,118 @@ export async function settleCapturedPayment(params: {
 
           const settlementNote =
             priorResult.status === "PAID"
-              ? `Paid with ${payment.bill.billingPeriod} (${receiptCode})`
-              : `Partially paid with ${payment.bill.billingPeriod} (${receiptCode})`;
+              ? `Paid with ${prePayment.bill.billingPeriod} (${receiptCode})`
+              : `Partially paid with ${prePayment.bill.billingPeriod} (${receiptCode})`;
           const nextPriorNotes = priorBill.notes
             ? `${priorBill.notes}; ${settlementNote}`
             : settlementNote;
 
-          await tx.bill.update({
-            where: { id: priorBill.id },
-            data: {
-              paidAmountPaise: priorResult.newPaidPaise,
-              balancePaise: priorResult.remainingBalancePaise,
-              status: priorResult.status,
-              notes: nextPriorNotes,
-            },
-          });
+          billOps.push(
+            tx.bill.update({
+              where: { id: priorBill.id },
+              data: {
+                paidAmountPaise: priorResult.newPaidPaise,
+                balancePaise: priorResult.remainingBalancePaise,
+                status: priorResult.status,
+                notes: nextPriorNotes,
+              },
+            })
+          );
 
           clearedPriorPeriods.push(priorBill.billingPeriod);
           remainingToCascade -= applyPaise;
         }
+
+        const currentBillNote =
+          clearedPriorPeriods.length > 0
+            ? `Includes prior month(s): ${clearedPriorPeriods.join(", ")}`
+            : null;
+        const nextCurrentNotes = currentBillNote
+          ? prePayment.bill.notes
+            ? `${prePayment.bill.notes}; ${currentBillNote}`
+            : currentBillNote
+          : prePayment.bill.notes;
+
+        billOps.push(
+          tx.bill.update({
+            where: { id: prePayment.bill.id },
+            data: {
+              paidAmountPaise: allocationResult.newPaidPaise,
+              balancePaise: allocationResult.remainingBalancePaise,
+              status: allocationResult.status,
+              notes: nextCurrentNotes,
+            },
+          })
+        );
       }
 
-      const currentBillNote =
-        clearedPriorPeriods.length > 0
-          ? `Includes prior month(s): ${clearedPriorPeriods.join(", ")}`
-          : null;
-      const nextCurrentNotes = currentBillNote
-        ? payment.bill.notes
-          ? `${payment.bill.notes}; ${currentBillNote}`
-          : currentBillNote
-        : payment.bill.notes;
+      const [receipt] = await Promise.all([
+        tx.receipt.create({
+          data: {
+            receiptCode,
+            paymentId: prePayment.id,
+            tenantId: prePayment.tenantId,
+            billId: prePayment.billId,
+            verificationToken: crypto.randomBytes(16).toString("hex"),
+            amountPaise: prePayment.amountPaise,
+          },
+        }),
+        tx.financialLedger.create({
+          data: {
+            entryCode: ledgerCode,
+            buildingId: prePayment.bill?.buildingId ?? null,
+            tenantId: prePayment.tenantId,
+            billId: prePayment.billId,
+            paymentId: prePayment.id,
+            entryType: "PAYMENT_RECEIVED",
+            amountPaise: prePayment.amountPaise,
+            direction: "CREDIT",
+            actorId: params.actorId,
+            referenceId: receiptCode,
+            reason: `Payment captured via ${prePayment.method}`,
+          },
+        }),
+        ...billOps,
+      ]);
 
-      await tx.bill.update({
-        where: { id: payment.bill.id },
+      return { payment: updatedPayment, receipt, alreadySettled: false };
+    },
+    { maxWait: 10000, timeout: 30000 }
+  );
+
+  // Non-blocking notification & audit log so verification returns fast
+  if (prePayment.tenant.userId) {
+    void prisma.notification
+      .create({
         data: {
-          paidAmountPaise: allocationResult.newPaidPaise,
-          balancePaise: allocationResult.remainingBalancePaise,
-          status: allocationResult.status,
-          notes: nextCurrentNotes,
-        },
-      });
-    }
-
-    const receipt = await tx.receipt.create({
-      data: {
-        receiptCode,
-        paymentId: payment.id,
-        tenantId: payment.tenantId,
-        billId: payment.billId,
-        verificationToken: crypto.randomBytes(16).toString("hex"),
-        amountPaise: payment.amountPaise,
-      },
-    });
-
-    const ledgerCode = await nextSequenceCode(tx, "SB-LED");
-    await tx.financialLedger.create({
-      data: {
-        entryCode: ledgerCode,
-        buildingId: payment.bill?.buildingId ?? null,
-        tenantId: payment.tenantId,
-        billId: payment.billId,
-        paymentId: payment.id,
-        entryType: "PAYMENT_RECEIVED",
-        amountPaise: payment.amountPaise,
-        direction: "CREDIT",
-        actorId: params.actorId,
-        referenceId: receiptCode,
-        reason: `Payment captured via ${payment.method}`,
-      },
-    });
-
-    if (payment.tenant.userId) {
-      await tx.notification.create({
-        data: {
-          userId: payment.tenant.userId,
+          userId: prePayment.tenant.userId,
           type: "PAYMENT_SUCCESS",
           title: `Payment Verified & Receipt Ready (${receiptCode})`,
-          body: `Your payment of ₹${(payment.amountPaise / 100).toLocaleString(
+          body: `Your payment of ₹${(prePayment.amountPaise / 100).toLocaleString(
             "en-IN"
           )} has been verified. Receipt ${receiptCode} has been generated and emailed.`,
           linkUrl: "/tenant/receipts",
         },
-      });
-    }
+      })
+      .catch((err) => console.error("[notify] payment captured:", err));
+  }
 
-    await tx.auditLog.create({
+  void prisma.auditLog
+    .create({
       data: {
         actorId: params.actorId,
         action: "PAYMENT_CAPTURED",
         entityType: "Payment",
-        entityId: payment.id,
+        entityId: prePayment.id,
         newValue: {
-          paymentCode: payment.paymentCode,
+          paymentCode: prePayment.paymentCode,
           receiptCode,
-          amountPaise: payment.amountPaise,
-          method: payment.method,
+          amountPaise: prePayment.amountPaise,
+          method: prePayment.method,
         },
       },
-    });
-
-    return { payment: updatedPayment, receipt, alreadySettled: false };
-  });
+    })
+    .catch((err) => console.error("[audit] payment captured:", err));
 
   if (!result.alreadySettled && result.receipt) {
     try {

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import nodemailer from "nodemailer";
+import nodemailer, { type Transporter } from "nodemailer";
 import { Resend } from "resend";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/prisma";
@@ -20,6 +20,28 @@ export interface EmailPayload {
   attachments?: EmailAttachment[];
 }
 
+let cachedZohoTransporter: Transporter | null = null;
+
+function getZohoTransporter(): Transporter {
+  if (!cachedZohoTransporter) {
+    const env = getEnv();
+    cachedZohoTransporter = nodemailer.createTransport({
+      host: env.ZOHO_SMTP_HOST,
+      port: env.ZOHO_SMTP_PORT,
+      secure: env.ZOHO_SMTP_PORT === 465,
+      pool: true,
+      maxConnections: 3,
+      connectionTimeout: 10000,
+      socketTimeout: 15000,
+      auth: {
+        user: env.ZOHO_SMTP_USER,
+        pass: env.ZOHO_SMTP_PASS,
+      },
+    });
+  }
+  return cachedZohoTransporter;
+}
+
 export async function sendEmail(payload: EmailPayload): Promise<{
   delivered: boolean;
   provider: "local" | "zoho" | "resend";
@@ -28,15 +50,7 @@ export async function sendEmail(payload: EmailPayload): Promise<{
   const env = getEnv();
 
   if (env.EMAIL_PROVIDER === "zoho" && env.ZOHO_SMTP_USER && env.ZOHO_SMTP_PASS) {
-    const transporter = nodemailer.createTransport({
-      host: env.ZOHO_SMTP_HOST,
-      port: env.ZOHO_SMTP_PORT,
-      secure: env.ZOHO_SMTP_PORT === 465,
-      auth: {
-        user: env.ZOHO_SMTP_USER,
-        pass: env.ZOHO_SMTP_PASS,
-      },
-    });
+    const transporter = getZohoTransporter();
 
     await transporter.sendMail({
       from: env.EMAIL_FROM || env.ZOHO_SMTP_USER,
