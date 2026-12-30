@@ -1,5 +1,16 @@
 import PDFDocument from "pdfkit";
+// @ts-expect-error pdfkit 0.21 exports registerStdFonts & standard-fonts not yet in @types/pdfkit 0.17
+import { registerStdFonts } from "pdfkit";
+// @ts-expect-error pdfkit 0.21 subpath export
+import Helvetica from "pdfkit/standard-fonts/Helvetica";
+// @ts-expect-error pdfkit 0.21 subpath export
+import HelveticaBold from "pdfkit/standard-fonts/HelveticaBold";
 import QRCode from "qrcode";
+
+// Register standard fonts explicitly so pdfkit works in bundled Vercel serverless functions.
+if (typeof registerStdFonts === "function") {
+  registerStdFonts(Helvetica, HelveticaBold);
+}
 import { prisma } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
 import { formatDateIST } from "@/lib/utils";
