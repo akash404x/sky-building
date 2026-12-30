@@ -80,6 +80,7 @@ export default async function AdminBillingPage() {
           }))}
           defaultPeriod={defaultPeriod}
           action={generateBillsAction}
+          onUnpublish={unpublishPeriodAction}
         />
       )}
 

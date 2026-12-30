@@ -29,6 +29,7 @@ interface BillingPeriodCalendarProps {
   cycles: ExistingCycle[];
   defaultPeriod: string;
   action: (formData: FormData) => Promise<{ ok: boolean; message: string }>;
+  onUnpublish?: (billingPeriod: string) => Promise<{ ok: boolean; message: string }>;
 }
 
 const MONTHS = [
@@ -47,6 +48,7 @@ export function BillingPeriodCalendar({
   cycles,
   defaultPeriod,
   action,
+  onUnpublish,
 }: BillingPeriodCalendarProps) {
   const router = useRouter();
   const [defaultYearStr, defaultMonthStr] = normalizePeriod(defaultPeriod).split("-");
@@ -54,6 +56,7 @@ export function BillingPeriodCalendar({
   const [year, setYear] = useState(Number(defaultYearStr) || new Date().getFullYear());
   const [monthIndex, setMonthIndex] = useState(Math.max(0, (Number(defaultMonthStr) || 1) - 1));
   const [submitting, setSubmitting] = useState(false);
+  const [unpublishingPeriod, setUnpublishingPeriod] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const selectedPeriod = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
@@ -100,6 +103,26 @@ export function BillingPeriodCalendar({
       });
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleMakePending(periodKey: string) {
+    if (!onUnpublish || unpublishingPeriod) return;
+    setUnpublishingPeriod(periodKey);
+    setFeedback(null);
+    try {
+      const res = await onUnpublish(periodKey);
+      setFeedback(res);
+      if (res.ok) {
+        router.refresh();
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : "Failed to move month back to pending.",
+      });
+    } finally {
+      setUnpublishingPeriod(null);
     }
   }
 
@@ -178,17 +201,13 @@ export function BillingPeriodCalendar({
           const meta = periodInfo.get(periodKey);
           const isSelected = idx === monthIndex;
           const isFullGenerated = meta && meta.count >= targetBuildingCount;
+          const isFullPublished = isFullGenerated && meta.publishedCount >= targetBuildingCount;
           const isPartial = meta && meta.count > 0 && meta.count < targetBuildingCount;
 
           return (
-            <button
+            <div
               key={periodKey}
-              type="button"
-              onClick={() => {
-                setMonthIndex(idx);
-                setFeedback(null);
-              }}
-              className={`group flex items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-all ${
+              className={`flex flex-col rounded-xl border transition-all ${
                 isSelected
                   ? "border-sky-500 dark:border-[#00BFFF] bg-sky-500/10 ring-2 ring-sky-500/25 dark:ring-[#00BFFF]/25 shadow-sm"
                   : isFullGenerated
@@ -198,42 +217,65 @@ export function BillingPeriodCalendar({
                   : "border-slate-200 dark:border-[#1E3355] bg-slate-50/70 dark:bg-[#06122D] hover:border-sky-400"
               }`}
             >
-              <div>
-                <span className="block text-xs font-bold text-slate-900 dark:text-slate-100">
-                  {label}
-                </span>
-                <span
-                  className={`block text-[10px] font-medium ${
-                    isFullGenerated
-                      ? "text-emerald-600 dark:text-emerald-400"
+              <button
+                type="button"
+                onClick={() => {
+                  setMonthIndex(idx);
+                  setFeedback(null);
+                }}
+                className="group flex w-full items-center justify-between px-3 py-2.5 text-left"
+              >
+                <div>
+                  <span className="block text-xs font-bold text-slate-900 dark:text-slate-100">
+                    {label}
+                  </span>
+                  <span
+                    className={`block text-[10px] font-medium ${
+                      isFullGenerated
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : isPartial
+                        ? "text-amber-600 dark:text-amber-400"
+                        : "text-slate-400"
+                    }`}
+                  >
+                    {isFullGenerated
+                      ? isFullPublished
+                        ? "Published"
+                        : "Draft"
                       : isPartial
-                      ? "text-amber-600 dark:text-amber-400"
-                      : "text-slate-400"
-                  }`}
+                      ? `${meta.count}/${targetBuildingCount} done`
+                      : "Pending"}
+                  </span>
+                </div>
+                {isFullGenerated ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+                ) : (
+                  <span
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      isSelected
+                        ? "bg-sky-500 dark:bg-[#00BFFF]"
+                        : isPartial
+                        ? "bg-amber-500"
+                        : "bg-slate-300 dark:bg-slate-700 group-hover:bg-sky-400"
+                    }`}
+                  />
+                )}
+              </button>
+
+              {isFullPublished && onUnpublish && (
+                <button
+                  type="button"
+                  disabled={unpublishingPeriod === periodKey}
+                  onClick={() => handleMakePending(periodKey)}
+                  className="mx-2 mb-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 disabled:opacity-50 transition inline-flex items-center justify-center gap-1"
                 >
-                  {isFullGenerated
-                    ? meta.publishedCount >= targetBuildingCount
-                      ? "Published"
-                      : "Draft"
-                    : isPartial
-                    ? `${meta.count}/${targetBuildingCount} done`
-                    : "Pending"}
-                </span>
-              </div>
-              {isFullGenerated ? (
-                <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
-              ) : (
-                <span
-                  className={`h-2 w-2 rounded-full shrink-0 ${
-                    isSelected
-                      ? "bg-sky-500 dark:bg-[#00BFFF]"
-                      : isPartial
-                      ? "bg-amber-500"
-                      : "bg-slate-300 dark:bg-slate-700 group-hover:bg-sky-400"
-                  }`}
-                />
+                  {unpublishingPeriod === periodKey && (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  )}
+                  {unpublishingPeriod === periodKey ? "Moving..." : "Make Pending"}
+                </button>
               )}
-            </button>
+            </div>
           );
         })}
       </div>
