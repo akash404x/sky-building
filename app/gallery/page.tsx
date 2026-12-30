@@ -1,6 +1,7 @@
 import { getGalleryItems } from "@/lib/property";
 import { PublicNavbar } from "@/components/public/PublicNavbar";
 import { PublicFooter } from "@/components/public/PublicFooter";
+import { GalleryGrid } from "@/components/public/GalleryGrid";
 
 export const revalidate = 30;
 
@@ -25,33 +26,13 @@ export default async function GalleryPage() {
             No gallery photos uploaded yet. Property photos can be uploaded from the Admin Panel → Gallery section.
           </div>
         ) : (
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {items.map((item) => (
-              <div
-                key={item.id}
-                className="overflow-hidden rounded-2xl border border-slate-200 dark:border-[#1E3355] bg-white dark:bg-[#0B1736]"
-              >
-                <div className="h-56 bg-slate-100 dark:bg-[#06122D] overflow-hidden">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`/api/gallery/${item.id}`}
-                    alt={item.title}
-                    className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
-                  />
-                </div>
-                <div className="p-4">
-                  <p className="text-base font-semibold text-slate-900 dark:text-slate-50">
-                    {item.title}
-                  </p>
-                  {item.subtitle && (
-                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                      {item.subtitle}
-                    </p>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+          <GalleryGrid
+            items={items.map((item) => ({
+              id: item.id,
+              title: item.title,
+              subtitle: item.subtitle,
+            }))}
+          />
         )}
       </main>
       <PublicFooter />
