@@ -9,7 +9,6 @@ import {
 import { BillQrUploader } from "@/components/admin/BillQrUploader";
 import { BulkBillQrUploader } from "@/components/admin/BulkBillQrUploader";
 import { BillingPeriodCalendar } from "@/components/admin/BillingPeriodCalendar";
-import { PublishPeriodCard } from "@/components/admin/PublishPeriodCard";
 import {
   BulkDeleteSection,
   BulkItemCheckbox,
@@ -40,25 +39,6 @@ export default async function AdminBillingPage() {
   const defaultPeriod = getCurrentBillingPeriodIST();
   const availablePeriods = Array.from(new Set(bills.map((b) => b.billingPeriod)));
 
-  // Group billing cycles by billingPeriod so all buildings publish together in one click
-  const groupedCyclesMap = new Map<
-    string,
-    { billingPeriod: string; buildingNames: string[]; hasDraft: boolean }
-  >();
-  for (const c of cycles) {
-    const existing = groupedCyclesMap.get(c.billingPeriod) ?? {
-      billingPeriod: c.billingPeriod,
-      buildingNames: [],
-      hasDraft: false,
-    };
-    existing.buildingNames.push(c.building.name);
-    if (c.status === "DRAFT") existing.hasDraft = true;
-    groupedCyclesMap.set(c.billingPeriod, existing);
-  }
-  const groupedCycles = Array.from(groupedCyclesMap.values()).sort((a, b) =>
-    compareBillingPeriodsDesc(a.billingPeriod, b.billingPeriod)
-  );
-
   return (
     <div className="space-y-6">
       <div>
@@ -78,40 +58,21 @@ export default async function AdminBillingPage() {
             billingPeriod: c.billingPeriod,
             status: c.status,
           }))}
+          bills={bills.map((b) => ({
+            buildingId: b.buildingId,
+            billingPeriod: b.billingPeriod,
+            status: b.status,
+            balancePaise: b.balancePaise,
+            hasQr: Boolean(b.paymentQrKey),
+          }))}
           defaultPeriod={defaultPeriod}
           action={generateBillsAction}
+          onPublish={publishPeriodAction}
           onUnpublish={unpublishPeriodAction}
         />
       )}
 
       {bills.length > 0 && <BulkBillQrUploader periods={availablePeriods} />}
-
-      {/* Billing Cycles Grouped by Month (All Buildings Together) */}
-      {groupedCycles.length > 0 && (
-        <div className="grid gap-3 md:grid-cols-2">
-          {groupedCycles.map((gc) => {
-            const periodDraftBills = bills.filter(
-              (b) => b.billingPeriod === gc.billingPeriod && b.status === "DRAFT"
-            );
-            const missingQrCount = periodDraftBills.filter(
-              (b) => b.balancePaise > 0 && !b.paymentQrKey
-            ).length;
-
-            return (
-              <PublishPeriodCard
-                key={gc.billingPeriod}
-                billingPeriod={gc.billingPeriod}
-                buildingNames={gc.buildingNames}
-                hasDraft={gc.hasDraft}
-                draftBillCount={periodDraftBills.length}
-                missingQrCount={missingQrCount}
-                onPublish={publishPeriodAction}
-                onUnpublish={unpublishPeriodAction}
-              />
-            );
-          })}
-        </div>
-      )}
 
       {/* Bills Table */}
       <BulkDeleteSection

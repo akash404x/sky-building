@@ -10,6 +10,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  QrCode,
+  Send,
   Sparkles,
 } from "lucide-react";
 
@@ -24,12 +26,22 @@ interface ExistingCycle {
   status: string;
 }
 
+interface PeriodBillStat {
+  buildingId: string;
+  billingPeriod: string;
+  status: string;
+  balancePaise: number;
+  hasQr: boolean;
+}
+
 interface BillingPeriodCalendarProps {
   buildings: BuildingOption[];
   cycles: ExistingCycle[];
+  bills: PeriodBillStat[];
   defaultPeriod: string;
   action: (formData: FormData) => Promise<{ ok: boolean; message: string }>;
-  onUnpublish?: (billingPeriod: string) => Promise<{ ok: boolean; message: string }>;
+  onPublish: (billingPeriod: string) => Promise<{ ok: boolean; message: string }>;
+  onUnpublish: (billingPeriod: string) => Promise<{ ok: boolean; message: string }>;
 }
 
 const MONTHS = [
@@ -45,43 +57,59 @@ function normalizePeriod(period: string): string {
 
 export function BillingPeriodCalendar({
   buildings,
-  cycles,
+  bills,
   defaultPeriod,
   action,
+  onPublish,
   onUnpublish,
 }: BillingPeriodCalendarProps) {
   const router = useRouter();
   const [defaultYearStr, defaultMonthStr] = normalizePeriod(defaultPeriod).split("-");
-  const [buildingId, setBuildingId] = useState(buildings.length > 1 ? "ALL" : (buildings[0]?.id ?? "ALL"));
+  const [buildingId, setBuildingId] = useState(
+    buildings.length > 1 ? "ALL" : (buildings[0]?.id ?? "ALL")
+  );
   const [year, setYear] = useState(Number(defaultYearStr) || new Date().getFullYear());
   const [monthIndex, setMonthIndex] = useState(Math.max(0, (Number(defaultMonthStr) || 1) - 1));
   const [submitting, setSubmitting] = useState(false);
-  const [unpublishingPeriod, setUnpublishingPeriod] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const selectedPeriod = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
 
-  // Build period status summary for selected building or ALL buildings
-  const periodInfo = useMemo(() => {
-    const map = new Map<string, { count: number; publishedCount: number; status?: string }>();
-    for (const c of cycles) {
-      if (buildingId !== "ALL" && c.buildingId !== buildingId) continue;
-      const key = normalizePeriod(c.billingPeriod);
-      const curr = map.get(key) ?? { count: 0, publishedCount: 0 };
-      curr.count += 1;
-      if (c.status === "PUBLISHED") curr.publishedCount += 1;
-      curr.status = c.status;
+  // Summarize real bills per month (ignores empty 0-bill draft cycles)
+  const billMetaByPeriod = useMemo(() => {
+    const map = new Map<
+      string,
+      { total: number; draftCount: number; publishedCount: number; missingQrCount: number }
+    >();
+    for (const b of bills) {
+      if (buildingId !== "ALL" && b.buildingId !== buildingId) continue;
+      const key = normalizePeriod(b.billingPeriod);
+      const curr = map.get(key) ?? {
+        total: 0,
+        draftCount: 0,
+        publishedCount: 0,
+        missingQrCount: 0,
+      };
+      curr.total += 1;
+      if (b.status === "DRAFT") {
+        curr.draftCount += 1;
+        if (b.balancePaise > 0 && !b.hasQr) {
+          curr.missingQrCount += 1;
+        }
+      } else if (b.status !== "CANCELLED") {
+        curr.publishedCount += 1;
+      }
       map.set(key, curr);
     }
     return map;
-  }, [cycles, buildingId]);
+  }, [bills, buildingId]);
 
-  const targetBuildingCount = buildingId === "ALL" ? buildings.length : 1;
-  const selectedMeta = periodInfo.get(selectedPeriod);
-  const allDoneForSelected =
+  const selectedMeta = billMetaByPeriod.get(selectedPeriod);
+  const selectedAllPublished =
     Boolean(selectedMeta) &&
-    (selectedMeta?.count ?? 0) >= targetBuildingCount &&
-    (selectedMeta?.publishedCount ?? 0) >= targetBuildingCount;
+    (selectedMeta?.draftCount ?? 0) === 0 &&
+    (selectedMeta?.publishedCount ?? 0) > 0;
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -93,9 +121,7 @@ export function BillingPeriodCalendar({
       fd.append("billingPeriod", selectedPeriod);
       const res = await action(fd);
       setFeedback(res);
-      if (res.ok) {
-        router.refresh();
-      }
+      if (res.ok) router.refresh();
     } catch (err) {
       setFeedback({
         ok: false,
@@ -106,23 +132,39 @@ export function BillingPeriodCalendar({
     }
   }
 
+  async function handlePublish(periodKey: string) {
+    if (busyAction) return;
+    setBusyAction(`pub:${periodKey}`);
+    setFeedback(null);
+    try {
+      const res = await onPublish(periodKey);
+      setFeedback(res);
+      if (res.ok) router.refresh();
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : "Failed to publish bills.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function handleMakePending(periodKey: string) {
-    if (!onUnpublish || unpublishingPeriod) return;
-    setUnpublishingPeriod(periodKey);
+    if (busyAction) return;
+    setBusyAction(`unpub:${periodKey}`);
     setFeedback(null);
     try {
       const res = await onUnpublish(periodKey);
       setFeedback(res);
-      if (res.ok) {
-        router.refresh();
-      }
+      if (res.ok) router.refresh();
     } catch (err) {
       setFeedback({
         ok: false,
-        message: err instanceof Error ? err.message : "Failed to move month back to pending.",
+        message: err instanceof Error ? err.message : "Failed to move back to pending.",
       });
     } finally {
-      setUnpublishingPeriod(null);
+      setBusyAction(null);
     }
   }
 
@@ -142,7 +184,7 @@ export function BillingPeriodCalendar({
               Billing Month & Year Calendar
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Pick a month to generate draft bills for one or all buildings at once.
+              Generate, publish (QR required), or move published months back to pending right here.
             </p>
           </div>
         </div>
@@ -194,15 +236,16 @@ export function BillingPeriodCalendar({
         </div>
       </div>
 
-      {/* Compact Polished Month Grid */}
-      <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+      {/* Compact Month Grid — Everything Inside the Calendar */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
         {MONTHS.map((label, idx) => {
           const periodKey = `${year}-${String(idx + 1).padStart(2, "0")}`;
-          const meta = periodInfo.get(periodKey);
+          const meta = billMetaByPeriod.get(periodKey);
           const isSelected = idx === monthIndex;
-          const isFullGenerated = meta && meta.count >= targetBuildingCount;
-          const isFullPublished = isFullGenerated && meta.publishedCount >= targetBuildingCount;
-          const isPartial = meta && meta.count > 0 && meta.count < targetBuildingCount;
+          const hasDrafts = (meta?.draftCount ?? 0) > 0;
+          const isPublished =
+            !hasDrafts && (meta?.publishedCount ?? 0) > 0;
+          const missingQr = meta?.missingQrCount ?? 0;
 
           return (
             <div
@@ -210,9 +253,9 @@ export function BillingPeriodCalendar({
               className={`flex flex-col rounded-xl border transition-all ${
                 isSelected
                   ? "border-sky-500 dark:border-[#00BFFF] bg-sky-500/10 ring-2 ring-sky-500/25 dark:ring-[#00BFFF]/25 shadow-sm"
-                  : isFullGenerated
+                  : isPublished
                   ? "border-emerald-500/40 bg-emerald-500/10 hover:border-emerald-500"
-                  : isPartial
+                  : hasDrafts
                   ? "border-amber-500/40 bg-amber-500/10 hover:border-amber-500"
                   : "border-slate-200 dark:border-[#1E3355] bg-slate-50/70 dark:bg-[#06122D] hover:border-sky-400"
               }`}
@@ -223,7 +266,7 @@ export function BillingPeriodCalendar({
                   setMonthIndex(idx);
                   setFeedback(null);
                 }}
-                className="group flex w-full items-center justify-between px-3 py-2.5 text-left"
+                className="group flex w-full items-center justify-between px-3 py-2 text-left"
               >
                 <div>
                   <span className="block text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -231,30 +274,28 @@ export function BillingPeriodCalendar({
                   </span>
                   <span
                     className={`block text-[10px] font-medium ${
-                      isFullGenerated
+                      isPublished
                         ? "text-emerald-600 dark:text-emerald-400"
-                        : isPartial
+                        : hasDrafts
                         ? "text-amber-600 dark:text-amber-400"
                         : "text-slate-400"
                     }`}
                   >
-                    {isFullGenerated
-                      ? isFullPublished
-                        ? "Published"
-                        : "Draft"
-                      : isPartial
-                      ? `${meta.count}/${targetBuildingCount} done`
+                    {isPublished
+                      ? `Published (${meta?.publishedCount})`
+                      : hasDrafts
+                      ? `Draft (${meta?.draftCount})`
                       : "Pending"}
                   </span>
                 </div>
-                {isFullGenerated ? (
+                {isPublished ? (
                   <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
                 ) : (
                   <span
                     className={`h-2 w-2 rounded-full shrink-0 ${
                       isSelected
                         ? "bg-sky-500 dark:bg-[#00BFFF]"
-                        : isPartial
+                        : hasDrafts
                         ? "bg-amber-500"
                         : "bg-slate-300 dark:bg-slate-700 group-hover:bg-sky-400"
                     }`}
@@ -262,17 +303,44 @@ export function BillingPeriodCalendar({
                 )}
               </button>
 
-              {isFullPublished && onUnpublish && (
+              {hasDrafts && (
                 <button
                   type="button"
-                  disabled={unpublishingPeriod === periodKey}
+                  disabled={busyAction !== null || missingQr > 0}
+                  onClick={() => handlePublish(periodKey)}
+                  title={
+                    missingQr > 0
+                      ? `Upload Payment QR for ${missingQr} bill(s) first`
+                      : `Publish ${meta?.draftCount} draft bill(s) for ${periodKey}`
+                  }
+                  className="mx-2 mb-2 rounded-lg bg-emerald-500 px-2 py-1 text-[10px] font-semibold text-slate-950 hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition inline-flex items-center justify-center gap-1"
+                >
+                  {busyAction === `pub:${periodKey}` ? (
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  ) : missingQr > 0 ? (
+                    <QrCode className="h-2.5 w-2.5" />
+                  ) : (
+                    <Send className="h-2.5 w-2.5" />
+                  )}
+                  {busyAction === `pub:${periodKey}`
+                    ? "Publishing..."
+                    : missingQr > 0
+                    ? `QR Needed (${missingQr})`
+                    : "Publish"}
+                </button>
+              )}
+
+              {isPublished && (
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
                   onClick={() => handleMakePending(periodKey)}
                   className="mx-2 mb-2 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 disabled:opacity-50 transition inline-flex items-center justify-center gap-1"
                 >
-                  {unpublishingPeriod === periodKey && (
+                  {busyAction === `unpub:${periodKey}` && (
                     <Loader2 className="h-2.5 w-2.5 animate-spin" />
                   )}
-                  {unpublishingPeriod === periodKey ? "Moving..." : "Make Pending"}
+                  {busyAction === `unpub:${periodKey}` ? "Moving..." : "Make Pending"}
                 </button>
               )}
             </div>
@@ -306,7 +374,7 @@ export function BillingPeriodCalendar({
             {MONTHS[monthIndex]} {year}
           </span>{" "}
           <span className="font-mono text-[11px]">({selectedPeriod})</span>
-          {allDoneForSelected && (
+          {selectedAllPublished && (
             <span className="ml-2 font-semibold text-emerald-600 dark:text-emerald-400">
               • Already published
             </span>
@@ -315,7 +383,7 @@ export function BillingPeriodCalendar({
 
         <button
           type="submit"
-          disabled={submitting || allDoneForSelected}
+          disabled={submitting || selectedAllPublished}
           className="inline-flex items-center gap-2 rounded-xl bg-sky-600 dark:bg-[#00BFFF] px-5 py-2 text-xs sm:text-sm font-semibold text-white dark:text-slate-950 shadow-sm hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition"
         >
           {submitting ? (
@@ -326,7 +394,7 @@ export function BillingPeriodCalendar({
           ) : (
             <>
               <Sparkles className="h-4 w-4" />
-              {allDoneForSelected
+              {selectedAllPublished
                 ? "Already Published"
                 : buildingId === "ALL" && buildings.length > 1
                 ? "Generate Draft Bills (All Buildings)"
