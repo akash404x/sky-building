@@ -17,6 +17,7 @@ interface MeterOption {
   id: string;
   meterNumber: string;
   roomNumber: string;
+  tenantName?: string | null;
   currentReading: number;
   ratePaise: number;
 }
@@ -226,7 +227,8 @@ export function ReadingsPeriodForm({
             >
               {meters.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.meterNumber} • Room {m.roomNumber} (Prev: {m.currentReading})
+                  {m.meterNumber} • Room {m.roomNumber}
+                  {m.tenantName ? ` — ${m.tenantName}` : " (Vacant)"} (Prev: {m.currentReading})
                 </option>
               ))}
             </select>

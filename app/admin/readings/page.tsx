@@ -16,11 +16,36 @@ export default async function AdminReadingsPage() {
   const [meters, readings, allReadingsKeys] = await Promise.all([
     prisma.meter.findMany({
       where: { status: "ACTIVE" },
-      include: { room: true },
+      include: {
+        room: {
+          include: {
+            tenancies: {
+              where: { status: { in: ["ACTIVE", "NOTICE_PERIOD"] } },
+              include: { tenant: { select: { fullName: true } } },
+              take: 1,
+            },
+          },
+        },
+      },
       orderBy: { meterNumber: "asc" },
     }),
     prisma.meterReading.findMany({
-      include: { meter: { include: { room: true } }, enteredBy: true },
+      include: {
+        meter: {
+          include: {
+            room: {
+              include: {
+                tenancies: {
+                  where: { status: { in: ["ACTIVE", "NOTICE_PERIOD"] } },
+                  include: { tenant: { select: { fullName: true } } },
+                  take: 1,
+                },
+              },
+            },
+          },
+        },
+        enteredBy: true,
+      },
       orderBy: { readingDate: "desc" },
       take: 40,
     }),
@@ -48,6 +73,7 @@ export default async function AdminReadingsPage() {
             id: m.id,
             meterNumber: m.meterNumber,
             roomNumber: m.room?.roomNumber ?? "Shared",
+            tenantName: m.room?.tenancies?.[0]?.tenant?.fullName ?? null,
             currentReading: m.currentReading,
             ratePaise: m.room?.electricityRatePaise ?? m.ratePaise,
           }))}
@@ -75,7 +101,14 @@ export default async function AdminReadingsPage() {
               <tr key={r.id}>
                 <td className="px-4 py-3 font-mono text-xs">{r.billingPeriod}</td>
                 <td className="px-4 py-3 text-xs">
-                  Room {r.meter.room?.roomNumber ?? "Shared"} ({r.meter.meterNumber})
+                  <span className="font-medium">
+                    Room {r.meter.room?.roomNumber ?? "Shared"} ({r.meter.meterNumber})
+                  </span>
+                  {r.meter.room?.tenancies?.[0]?.tenant?.fullName && (
+                    <span className="block text-slate-500">
+                      {r.meter.room.tenancies[0].tenant.fullName}
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-3 text-xs">
                   {r.previousReading} → {r.currentReading}
