@@ -766,6 +766,63 @@ export async function publishCycleAction(billingCycleId: string) {
   revalidatePath("/tenant/current-bill");
 }
 
+export async function publishPeriodAction(
+  billingPeriod: string
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const user = await requireRoles(["SUPER_ADMIN", "ADMIN"]);
+
+    const draftCycles = await prisma.billingCycle.findMany({
+      where: { billingPeriod, status: "DRAFT" },
+      include: {
+        building: { select: { name: true } },
+        bills: {
+          where: { status: "DRAFT" },
+          select: { id: true, balancePaise: true, paymentQrKey: true },
+        },
+      },
+    });
+
+    if (draftCycles.length === 0) {
+      return { ok: false, message: `No draft cycles found for ${billingPeriod}.` };
+    }
+
+    const allDraftBills = draftCycles.flatMap((c) => c.bills);
+    const missingQrCount = allDraftBills.filter(
+      (b) => b.balancePaise > 0 && !b.paymentQrKey
+    ).length;
+
+    if (missingQrCount > 0) {
+      return {
+        ok: false,
+        message: `Cannot publish ${billingPeriod}: ${missingQrCount} bill(s) are missing a Payment QR code. Please upload the QR code first.`,
+      };
+    }
+
+    let publishedBills = 0;
+    for (const cycle of draftCycles) {
+      await publishBillingCycle({ billingCycleId: cycle.id, actorId: user.id });
+      publishedBills += cycle.bills.length;
+    }
+
+    revalidatePath("/admin/billing");
+    revalidatePath("/admin/dashboard");
+    revalidatePath("/tenant/dashboard");
+    revalidatePath("/tenant/current-bill");
+
+    return {
+      ok: true,
+      message: `Published ${publishedBills} bill(s) for ${billingPeriod} across ${draftCycles.length} building(s).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error ? err.message : "Failed to publish bills. Please try again.",
+    };
+  }
+}
+
 export async function recordManualPaymentAction(formData: FormData) {
   const user = await requireRoles(["SUPER_ADMIN", "ADMIN"]);
   const billId = String(formData.get("billId"));

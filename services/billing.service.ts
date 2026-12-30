@@ -347,6 +347,15 @@ export async function publishBillingCycle(params: {
         throw new Error("Billing cycle not found");
       }
 
+      const missingQrBills = cycle.bills.filter(
+        (b) => b.balancePaise > 0 && !b.paymentQrKey
+      );
+      if (missingQrBills.length > 0) {
+        throw new Error(
+          `Cannot publish ${cycle.billingPeriod}: ${missingQrBills.length} bill(s) are missing a Payment QR code. Please upload a QR code first.`
+        );
+      }
+
       const now = new Date();
       for (const bill of cycle.bills) {
         const nextStatus = bill.balancePaise === 0 ? "PAID" : "UNPAID";
