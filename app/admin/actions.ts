@@ -10,6 +10,7 @@ import { getCurrentYearIST, nextSequenceCode } from "@/lib/sequence";
 import { parseFacilitiesFromForm } from "@/lib/facilities";
 import {
   generateMonthlyBills,
+  generateMonthlyBillsForAllBuildings,
   publishBillingCycle,
   recordMeterReading,
 } from "@/services/billing.service";
@@ -656,6 +657,44 @@ export async function recordMeterReadingAction(formData: FormData) {
   revalidatePath("/staff/readings");
 }
 
+export async function recordMeterReadingSafeAction(
+  formData: FormData
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const user = await requireRoles(["SUPER_ADMIN", "ADMIN", "STAFF"]);
+    const meterId = String(formData.get("meterId") ?? "");
+    const billingPeriod = String(formData.get("billingPeriod") ?? "").trim();
+    const currentReading = Number(formData.get("currentReading"));
+
+    if (!meterId || !billingPeriod || Number.isNaN(currentReading)) {
+      return { ok: false, message: "Please select a meter, month, and valid reading." };
+    }
+
+    const reading = await recordMeterReading({
+      meterId,
+      billingPeriod,
+      currentReading,
+      enteredById: user.id,
+      autoApprove: user.role !== "STAFF",
+    });
+
+    revalidatePath("/admin/readings");
+    revalidatePath("/admin/meters");
+    revalidatePath("/staff/readings");
+    return {
+      ok: true,
+      message: `Saved ${billingPeriod}: ${reading.consumedUnits} units (₹${(
+        reading.amountPaise / 100
+      ).toLocaleString("en-IN")}).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : "Failed to save meter reading.",
+    };
+  }
+}
+
 export async function approveReadingAction(readingId: string) {
   const user = await requireRoles(["SUPER_ADMIN", "ADMIN"]);
   await prisma.meterReading.update({
@@ -665,19 +704,57 @@ export async function approveReadingAction(readingId: string) {
   revalidatePath("/admin/readings");
 }
 
-export async function generateBillsAction(formData: FormData) {
-  const user = await requireRoles(["SUPER_ADMIN", "ADMIN"]);
-  const buildingId = String(formData.get("buildingId"));
-  const billingPeriod = String(formData.get("billingPeriod"));
+export async function generateBillsAction(
+  formData: FormData
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const user = await requireRoles(["SUPER_ADMIN", "ADMIN"]);
+    const buildingId = String(formData.get("buildingId") ?? "ALL");
+    const billingPeriod = String(formData.get("billingPeriod") ?? "").trim();
 
-  await generateMonthlyBills({
-    buildingId,
-    billingPeriod,
-    actorId: user.id,
-  });
+    if (!billingPeriod) {
+      return { ok: false, message: "Please select a billing month and year." };
+    }
 
-  revalidatePath("/admin/billing");
-  revalidatePath("/admin/dashboard");
+    if (buildingId === "ALL") {
+      const res = await generateMonthlyBillsForAllBuildings({
+        billingPeriod,
+        actorId: user.id,
+      });
+      revalidatePath("/admin/billing");
+      revalidatePath("/admin/dashboard");
+      return {
+        ok: true,
+        message:
+          res.totalCreated > 0
+            ? `Generated ${res.totalCreated} draft bill(s) for ${billingPeriod} across ${res.processedBuildings.length} building(s).`
+            : `No new draft bills created for ${billingPeriod}. (${res.totalSkipped} already exist or no active tenants.)`,
+      };
+    }
+
+    const res = await generateMonthlyBills({
+      buildingId,
+      billingPeriod,
+      actorId: user.id,
+    });
+
+    revalidatePath("/admin/billing");
+    revalidatePath("/admin/dashboard");
+    return {
+      ok: true,
+      message:
+        res.createdBills.length > 0
+          ? `Generated ${res.createdBills.length} draft bill(s) for ${billingPeriod}.`
+          : `No new draft bills created for ${billingPeriod} (${res.skippedCount} already exist or no active tenants).`,
+    };
+  } catch (err) {
+    console.error("[generateBillsAction]", err);
+    return {
+      ok: false,
+      message:
+        err instanceof Error ? err.message : "Failed to generate draft bills. Please try again.",
+    };
+  }
 }
 
 export async function publishCycleAction(billingCycleId: string) {

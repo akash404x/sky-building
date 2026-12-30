@@ -47,38 +47,45 @@ export async function recordMeterReading(params: {
     allowReplacement: params.allowReplacement,
   });
 
-  return prisma.$transaction(async (tx) => {
-    const readingCode = await nextSequenceCode(tx, "SB-RD");
-    const reading = await tx.meterReading.create({
-      data: {
-        readingCode,
-        meterId: meter.id,
-        billingPeriod: params.billingPeriod,
-        previousReading,
-        currentReading: params.currentReading,
-        consumedUnits: calc.consumedUnits,
-        rateSnapshotPaise,
-        amountPaise: calc.amountPaise,
-        photoUrl: params.photoUrl ?? null,
-        enteredById: params.enteredById,
-        approvedById: params.autoApprove ? params.enteredById : null,
-        approvalStatus: params.autoApprove ? "APPROVED" : "PENDING",
-        correctionReason: params.correctionReason ?? null,
-        isHighUsageWarning: calc.isHighUsageWarning,
-      },
-    });
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const readingCode = await nextSequenceCode(tx, "SB-RD");
+      const reading = await tx.meterReading.create({
+        data: {
+          readingCode,
+          meterId: meter.id,
+          billingPeriod: params.billingPeriod,
+          previousReading,
+          currentReading: params.currentReading,
+          consumedUnits: calc.consumedUnits,
+          rateSnapshotPaise,
+          amountPaise: calc.amountPaise,
+          photoUrl: params.photoUrl ?? null,
+          enteredById: params.enteredById,
+          approvedById: params.autoApprove ? params.enteredById : null,
+          approvalStatus: params.autoApprove ? "APPROVED" : "PENDING",
+          correctionReason: params.correctionReason ?? null,
+          isHighUsageWarning: calc.isHighUsageWarning,
+        },
+      });
 
-    await tx.meter.update({
-      where: { id: meter.id },
-      data: { currentReading: params.currentReading },
-    });
+      await tx.meter.update({
+        where: { id: meter.id },
+        data: { currentReading: params.currentReading },
+      });
 
-    await tx.auditLog.create({
+      return reading;
+    },
+    { maxWait: 10000, timeout: 30000 }
+  );
+
+  void prisma.auditLog
+    .create({
       data: {
         actorId: params.enteredById,
         action: "METER_READING_RECORDED",
         entityType: "MeterReading",
-        entityId: reading.id,
+        entityId: result.id,
         newValue: {
           meterNumber: meter.meterNumber,
           billingPeriod: params.billingPeriod,
@@ -89,10 +96,10 @@ export async function recordMeterReading(params: {
         },
         reason: params.correctionReason ?? undefined,
       },
-    });
+    })
+    .catch((err) => console.error("[audit] meter reading:", err));
 
-    return reading;
-  });
+  return result;
 }
 
 export async function generateMonthlyBills(params: {
@@ -105,34 +112,17 @@ export async function generateMonthlyBills(params: {
   const year = Number(yearStr) || getCurrentYearIST();
   const month = Number(monthStr) || 1;
 
-  return prisma.$transaction(async (tx) => {
-    const existingCycle = await tx.billingCycle.findUnique({
+  // Run initial lookups in parallel (avoids 5s interactive transaction timeout on Vercel).
+  const [existingCycle, activeTenancies] = await Promise.all([
+    prisma.billingCycle.findUnique({
       where: {
         buildingId_billingPeriod: {
           buildingId,
           billingPeriod,
         },
       },
-    });
-
-    if (existingCycle && existingCycle.status === "PUBLISHED") {
-      throw new Error(
-        `Billing cycle for ${billingPeriod} is already published`
-      );
-    }
-
-    const cycle =
-      existingCycle ??
-      (await tx.billingCycle.create({
-        data: {
-          buildingId,
-          billingPeriod,
-          status: "DRAFT",
-          generatedById: actorId,
-        },
-      }));
-
-    const activeTenancies = await tx.tenancy.findMany({
+    }),
+    prisma.tenancy.findMany({
       where: {
         buildingId,
         status: { in: ["ACTIVE", "NOTICE_PERIOD"] },
@@ -147,45 +137,49 @@ export async function generateMonthlyBills(params: {
           },
         },
       },
-    });
+    }),
+  ]);
 
-    const createdBills = [];
-    let skippedCount = 0;
+  if (existingCycle && existingCycle.status === "PUBLISHED") {
+    throw new Error(`Billing cycle for ${billingPeriod} is already published`);
+  }
 
-    for (const tenancy of activeTenancies) {
-      const existingBill = await tx.bill.findUnique({
+  const cycle =
+    existingCycle ??
+    (await prisma.billingCycle.create({
+      data: {
+        buildingId,
+        billingPeriod,
+        status: "DRAFT",
+        generatedById: actorId,
+      },
+    }));
+
+  const createdBills = [];
+  let skippedCount = 0;
+
+  for (const tenancy of activeTenancies) {
+    const meterIds = tenancy.room.meters.map((m) => m.id);
+    const [existingBill, approvedReadings, latestPriorBill] = await Promise.all([
+      prisma.bill.findUnique({
         where: {
           tenancyId_billingPeriod: {
             tenancyId: tenancy.id,
             billingPeriod,
           },
         },
-      });
-      if (existingBill) {
-        skippedCount += 1;
-        continue;
-      }
-
-      // Sum approved electricity readings for this room in this billingPeriod
-      const meterIds = tenancy.room.meters.map((m) => m.id);
-      const approvedReadings = meterIds.length
-        ? await tx.meterReading.findMany({
+        select: { id: true },
+      }),
+      meterIds.length
+        ? prisma.meterReading.findMany({
             where: {
               meterId: { in: meterIds },
               billingPeriod,
               approvalStatus: "APPROVED",
             },
           })
-        : [];
-
-      const electricityChargesPaise = approvedReadings.reduce(
-        (sum, r) => sum + r.amountPaise,
-        0
-      );
-
-      // Each bill's totalPayablePaise already carries forward prior unpaid balances,
-      // so the authoritative previous outstanding is the balance of the latest prior bill.
-      const latestPriorBill = await tx.bill.findFirst({
+        : Promise.resolve([]),
+      prisma.bill.findFirst({
         where: {
           tenancyId: tenancy.id,
           status: { not: "CANCELLED" },
@@ -193,68 +187,79 @@ export async function generateMonthlyBills(params: {
         },
         orderBy: { createdAt: "desc" },
         select: { balancePaise: true },
-      });
+      }),
+    ]);
 
-      const previousOutstandingPaise = Math.max(0, latestPriorBill?.balancePaise ?? 0);
-
-      const totals = calculateBillTotals({
-        fixedRentPaise: tenancy.monthlyRentPaise,
-        electricityChargesPaise,
-        previousOutstandingPaise,
-      });
-
-      const dueDate = new Date(Date.UTC(year, month - 1, tenancy.dueDayOfMonth, 12, 0, 0));
-      const billCode = await nextSequenceCode(tx, `SB-BILL-${year}`);
-
-      const bill = await tx.bill.create({
-        data: {
-          billCode,
-          billingCycleId: cycle.id,
-          tenancyId: tenancy.id,
-          tenantId: tenancy.tenantId,
-          roomId: tenancy.roomId,
-          buildingId,
-          billingPeriod,
-          fixedRentPaise: tenancy.monthlyRentPaise,
-          electricityChargesPaise,
-          otherChargesPaise: 0,
-          discountPaise: 0,
-          previousOutstandingPaise,
-          lateFeePaise: 0,
-          currentBillPaise: totals.currentBillPaise,
-          totalPayablePaise: totals.totalPayablePaise,
-          paidAmountPaise: 0,
-          balancePaise: totals.totalPayablePaise,
-          dueDate,
-          status: "DRAFT",
-          items: {
-            create: [
-              {
-                itemType: "RENT",
-                description: `Monthly Room Rent (${tenancy.room.roomNumber}) - ${billingPeriod}`,
-                quantity: 1,
-                unitPricePaise: tenancy.monthlyRentPaise,
-                amountPaise: tenancy.monthlyRentPaise,
-              },
-              ...approvedReadings.map((r) => ({
-                itemType: "ELECTRICITY" as const,
-                description: `Electricity (${r.consumedUnits} units @ ₹${(
-                  r.rateSnapshotPaise / 100
-                ).toFixed(2)}/unit)`,
-                quantity: r.consumedUnits,
-                unitPricePaise: r.rateSnapshotPaise,
-                amountPaise: r.amountPaise,
-                meterReadingId: r.id,
-              })),
-            ],
-          },
-        },
-      });
-
-      createdBills.push(bill);
+    if (existingBill) {
+      skippedCount += 1;
+      continue;
     }
 
-    await tx.auditLog.create({
+    const electricityChargesPaise = approvedReadings.reduce(
+      (sum, r) => sum + r.amountPaise,
+      0
+    );
+    const previousOutstandingPaise = Math.max(0, latestPriorBill?.balancePaise ?? 0);
+
+    const totals = calculateBillTotals({
+      fixedRentPaise: tenancy.monthlyRentPaise,
+      electricityChargesPaise,
+      previousOutstandingPaise,
+    });
+
+    const dueDate = new Date(Date.UTC(year, month - 1, tenancy.dueDayOfMonth, 12, 0, 0));
+    const billCode = await nextSequenceCode(prisma, `SB-BILL-${year}`);
+
+    const bill = await prisma.bill.create({
+      data: {
+        billCode,
+        billingCycleId: cycle.id,
+        tenancyId: tenancy.id,
+        tenantId: tenancy.tenantId,
+        roomId: tenancy.roomId,
+        buildingId,
+        billingPeriod,
+        fixedRentPaise: tenancy.monthlyRentPaise,
+        electricityChargesPaise,
+        otherChargesPaise: 0,
+        discountPaise: 0,
+        previousOutstandingPaise,
+        lateFeePaise: 0,
+        currentBillPaise: totals.currentBillPaise,
+        totalPayablePaise: totals.totalPayablePaise,
+        paidAmountPaise: 0,
+        balancePaise: totals.totalPayablePaise,
+        dueDate,
+        status: "DRAFT",
+        items: {
+          create: [
+            {
+              itemType: "RENT",
+              description: `Monthly Room Rent (${tenancy.room.roomNumber}) - ${billingPeriod}`,
+              quantity: 1,
+              unitPricePaise: tenancy.monthlyRentPaise,
+              amountPaise: tenancy.monthlyRentPaise,
+            },
+            ...approvedReadings.map((r) => ({
+              itemType: "ELECTRICITY" as const,
+              description: `Electricity (${r.consumedUnits} units @ ₹${(
+                r.rateSnapshotPaise / 100
+              ).toFixed(2)}/unit)`,
+              quantity: r.consumedUnits,
+              unitPricePaise: r.rateSnapshotPaise,
+              amountPaise: r.amountPaise,
+              meterReadingId: r.id,
+            })),
+          ],
+        },
+      },
+    });
+
+    createdBills.push(bill);
+  }
+
+  void prisma.auditLog
+    .create({
       data: {
         actorId,
         action: "MONTHLY_BILLS_GENERATED",
@@ -266,111 +271,164 @@ export async function generateMonthlyBills(params: {
           skippedCount,
         },
       },
-    });
+    })
+    .catch((err) => console.error("[audit] bills generated:", err));
 
-    return { cycle, createdBills, skippedCount };
+  return { cycle, createdBills, skippedCount };
+}
+
+export async function generateMonthlyBillsForAllBuildings(params: {
+  billingPeriod: string;
+  actorId: string;
+}) {
+  const buildings = await prisma.building.findMany({
+    where: { status: "ACTIVE" },
+    select: { id: true, name: true },
+    orderBy: { createdAt: "asc" },
   });
+
+  if (buildings.length === 0) {
+    throw new Error("No active buildings found.");
+  }
+
+  const results = await Promise.allSettled(
+    buildings.map(async (b) => {
+      const res = await generateMonthlyBills({
+        buildingId: b.id,
+        billingPeriod: params.billingPeriod,
+        actorId: params.actorId,
+      });
+      return { buildingName: b.name, ...res };
+    })
+  );
+
+  let totalCreated = 0;
+  let totalSkipped = 0;
+  const processedBuildings: string[] = [];
+  const skippedBuildings: string[] = [];
+
+  results.forEach((r, idx) => {
+    const bName = buildings[idx].name;
+    if (r.status === "fulfilled") {
+      totalCreated += r.value.createdBills.length;
+      totalSkipped += r.value.skippedCount;
+      processedBuildings.push(bName);
+    } else {
+      skippedBuildings.push(bName);
+    }
+  });
+
+  return {
+    totalCreated,
+    totalSkipped,
+    processedBuildings,
+    skippedBuildings,
+    buildingCount: buildings.length,
+  };
 }
 
 export async function publishBillingCycle(params: {
   billingCycleId: string;
   actorId: string;
 }) {
-  return prisma.$transaction(async (tx) => {
-    const cycle = await tx.billingCycle.findUnique({
-      where: { id: params.billingCycleId },
-      include: {
-        bills: {
-          where: { status: "DRAFT" },
-          include: { tenant: true, room: true },
-        },
-      },
-    });
-
-    if (!cycle) {
-      throw new Error("Billing cycle not found");
-    }
-
-    const now = new Date();
-    for (const bill of cycle.bills) {
-      const nextStatus = bill.balancePaise === 0 ? "PAID" : "UNPAID";
-      await tx.bill.update({
-        where: { id: bill.id },
-        data: {
-          status: nextStatus,
-          publishedAt: now,
+  return prisma.$transaction(
+    async (tx) => {
+      const cycle = await tx.billingCycle.findUnique({
+        where: { id: params.billingCycleId },
+        include: {
+          bills: {
+            where: { status: "DRAFT" },
+            include: { tenant: true, room: true },
+          },
         },
       });
 
-      const rentLedgerCode = await nextSequenceCode(tx, "SB-LED");
-      await tx.financialLedger.create({
-        data: {
-          entryCode: rentLedgerCode,
-          buildingId: bill.buildingId,
-          tenantId: bill.tenantId,
-          billId: bill.id,
-          entryType: "RENT_BILLED",
-          amountPaise: bill.fixedRentPaise,
-          direction: "DEBIT",
-          actorId: params.actorId,
-          referenceId: bill.billCode,
-          reason: `Rent billed for ${bill.billingPeriod}`,
-        },
-      });
+      if (!cycle) {
+        throw new Error("Billing cycle not found");
+      }
 
-      if (bill.electricityChargesPaise > 0) {
-        const elecLedgerCode = await nextSequenceCode(tx, "SB-LED");
+      const now = new Date();
+      for (const bill of cycle.bills) {
+        const nextStatus = bill.balancePaise === 0 ? "PAID" : "UNPAID";
+        await tx.bill.update({
+          where: { id: bill.id },
+          data: {
+            status: nextStatus,
+            publishedAt: now,
+          },
+        });
+
+        const rentLedgerCode = await nextSequenceCode(tx, "SB-LED");
         await tx.financialLedger.create({
           data: {
-            entryCode: elecLedgerCode,
+            entryCode: rentLedgerCode,
             buildingId: bill.buildingId,
             tenantId: bill.tenantId,
             billId: bill.id,
-            entryType: "ELECTRICITY_BILLED",
-            amountPaise: bill.electricityChargesPaise,
+            entryType: "RENT_BILLED",
+            amountPaise: bill.fixedRentPaise,
             direction: "DEBIT",
             actorId: params.actorId,
             referenceId: bill.billCode,
-            reason: `Electricity billed for ${bill.billingPeriod}`,
+            reason: `Rent billed for ${bill.billingPeriod}`,
           },
         });
+
+        if (bill.electricityChargesPaise > 0) {
+          const elecLedgerCode = await nextSequenceCode(tx, "SB-LED");
+          await tx.financialLedger.create({
+            data: {
+              entryCode: elecLedgerCode,
+              buildingId: bill.buildingId,
+              tenantId: bill.tenantId,
+              billId: bill.id,
+              entryType: "ELECTRICITY_BILLED",
+              amountPaise: bill.electricityChargesPaise,
+              direction: "DEBIT",
+              actorId: params.actorId,
+              referenceId: bill.billCode,
+              reason: `Electricity billed for ${bill.billingPeriod}`,
+            },
+          });
+        }
+
+        if (bill.tenant.userId) {
+          await tx.notification.create({
+            data: {
+              userId: bill.tenant.userId,
+              type: "NEW_BILL",
+              title: `New Bill Published (${bill.billingPeriod})`,
+              body: `Your bill ${bill.billCode} for Room ${bill.room.roomNumber} is ready. Total payable: ₹${(
+                bill.totalPayablePaise / 100
+              ).toLocaleString("en-IN")}.`,
+              linkUrl: "/tenant/current-bill",
+            },
+          });
+        }
       }
 
-      if (bill.tenant.userId) {
-        await tx.notification.create({
-          data: {
-            userId: bill.tenant.userId,
-            type: "NEW_BILL",
-            title: `New Bill Published (${bill.billingPeriod})`,
-            body: `Your bill ${bill.billCode} for Room ${bill.room.roomNumber} is ready. Total payable: ₹${(
-              bill.totalPayablePaise / 100
-            ).toLocaleString("en-IN")}.`,
-            linkUrl: "/tenant/current-bill",
+      const updatedCycle = await tx.billingCycle.update({
+        where: { id: cycle.id },
+        data: { status: "PUBLISHED", publishedAt: now },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: params.actorId,
+          action: "BILLING_CYCLE_PUBLISHED",
+          entityType: "BillingCycle",
+          entityId: cycle.id,
+          newValue: {
+            billingPeriod: cycle.billingPeriod,
+            publishedBills: cycle.bills.length,
           },
-        });
-      }
-    }
-
-    const updatedCycle = await tx.billingCycle.update({
-      where: { id: cycle.id },
-      data: { status: "PUBLISHED", publishedAt: now },
-    });
-
-    await tx.auditLog.create({
-      data: {
-        actorId: params.actorId,
-        action: "BILLING_CYCLE_PUBLISHED",
-        entityType: "BillingCycle",
-        entityId: cycle.id,
-        newValue: {
-          billingPeriod: cycle.billingPeriod,
-          publishedBills: cycle.bills.length,
         },
-      },
-    });
+      });
 
-    return updatedCycle;
-  });
+      return updatedCycle;
+    },
+    { maxWait: 10000, timeout: 30000 }
+  );
 }
 
 export async function markOverdueBills(): Promise<number> {

@@ -1,13 +1,14 @@
 import { prisma } from "@/lib/prisma";
 import { formatINR } from "@/lib/money";
 import { getCurrentBillingPeriodIST } from "@/lib/sequence";
-import { approveReadingAction, recordMeterReadingAction } from "@/app/admin/actions";
+import { approveReadingAction, recordMeterReadingSafeAction } from "@/app/admin/actions";
+import { ReadingsPeriodForm } from "@/components/admin/ReadingsPeriodForm";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminReadingsPage() {
-  const [meters, readings] = await Promise.all([
+  const [meters, readings, allReadingsKeys] = await Promise.all([
     prisma.meter.findMany({
       where: { status: "ACTIVE" },
       include: { room: true },
@@ -17,6 +18,9 @@ export default async function AdminReadingsPage() {
       include: { meter: { include: { room: true } }, enteredBy: true },
       orderBy: { readingDate: "desc" },
       take: 40,
+    }),
+    prisma.meterReading.findMany({
+      select: { meterId: true, billingPeriod: true, approvalStatus: true },
     }),
   ]);
 
@@ -33,46 +37,20 @@ export default async function AdminReadingsPage() {
         </p>
       </div>
 
-      <form
-        action={recordMeterReadingAction}
-        className="rounded-xl border border-slate-200 dark:border-[#1E3355] bg-white dark:bg-[#0B1736] p-5 space-y-4"
-      >
-        <h2 className="text-sm font-semibold">Record Monthly Reading</h2>
-        <div className="grid gap-3 sm:grid-cols-4">
-          <select
-            name="meterId"
-            required
-            className="rounded-lg border border-slate-200 dark:border-[#1E3355] bg-slate-50 dark:bg-[#06122D] px-3 py-2 text-sm"
-          >
-            {meters.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.meterNumber} (Room {m.room?.roomNumber ?? "Shared"} • Prev: {m.currentReading})
-              </option>
-            ))}
-          </select>
-          <input
-            name="billingPeriod"
-            defaultValue={defaultPeriod}
-            placeholder="YYYY-MM"
-            required
-            className="rounded-lg border border-slate-200 dark:border-[#1E3355] bg-slate-50 dark:bg-[#06122D] px-3 py-2 text-sm"
-          />
-          <input
-            name="currentReading"
-            type="number"
-            min={0}
-            required
-            placeholder="Current Reading (kWh)"
-            className="rounded-lg border border-slate-200 dark:border-[#1E3355] bg-slate-50 dark:bg-[#06122D] px-3 py-2 text-sm"
-          />
-          <SubmitButton
-            pendingText="Saving..."
-            className="rounded-lg bg-sky-600 dark:bg-[#00BFFF] px-4 py-2 text-sm font-semibold text-white dark:text-slate-950"
-          >
-            Save Reading
-          </SubmitButton>
-        </div>
-      </form>
+      {meters.length > 0 && (
+        <ReadingsPeriodForm
+          meters={meters.map((m) => ({
+            id: m.id,
+            meterNumber: m.meterNumber,
+            roomNumber: m.room?.roomNumber ?? "Shared",
+            currentReading: m.currentReading,
+            ratePaise: m.room?.electricityRatePaise ?? m.ratePaise,
+          }))}
+          existingReadings={allReadingsKeys}
+          defaultPeriod={defaultPeriod}
+          action={recordMeterReadingSafeAction}
+        />
+      )}
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#1E3355] bg-white dark:bg-[#0B1736]">
         <table className="w-full text-left text-sm">
