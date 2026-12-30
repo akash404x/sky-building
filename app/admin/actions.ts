@@ -6,7 +6,7 @@ import { ComplaintStatus, ExpenseCategory, PaymentMethod } from "@prisma/client"
 import { prisma } from "@/lib/prisma";
 import { hashPassword, recordAuditLog, requireRoles, verifyPassword } from "@/lib/auth";
 import { rupeesToPaise } from "@/lib/money";
-import { nextSequenceCode } from "@/lib/sequence";
+import { getCurrentYearIST, nextSequenceCode } from "@/lib/sequence";
 import { parseFacilitiesFromForm } from "@/lib/facilities";
 import {
   generateMonthlyBills,
@@ -473,6 +473,13 @@ export async function createTenantAndAssignAction(formData: FormData) {
   const roomId = String(formData.get("roomId"));
   const password = String(formData.get("password"));
   const initialReading = Number(formData.get("initialReading") ?? 0);
+  const hasOutstanding = String(formData.get("hasOutstanding") ?? "no") === "yes";
+  const rawOutstanding = String(formData.get("openingOutstanding") ?? "").trim();
+  const openingOutstandingPaise =
+    hasOutstanding && rawOutstanding ? Math.max(0, rupeesToPaise(rawOutstanding)) : 0;
+  const outstandingNote =
+    String(formData.get("outstandingNote") ?? "").trim() ||
+    "Opening previous outstanding balance";
 
   if (!email || !password) {
     throw new Error("Login email and temporary password are required");
@@ -566,6 +573,46 @@ export async function createTenantAndAssignAction(formData: FormData) {
       },
     });
 
+    if (openingOutstandingPaise > 0) {
+      const year = getCurrentYearIST();
+      const billCode = await nextSequenceCode(tx, `SB-BILL-${year}`);
+      await tx.bill.create({
+        data: {
+          billCode,
+          tenancyId: tenancy.id,
+          tenantId: tenant.id,
+          roomId: room.id,
+          buildingId: room.buildingId,
+          billingPeriod: "OPENING",
+          fixedRentPaise: 0,
+          electricityChargesPaise: 0,
+          otherChargesPaise: openingOutstandingPaise,
+          discountPaise: 0,
+          previousOutstandingPaise: 0,
+          lateFeePaise: 0,
+          currentBillPaise: openingOutstandingPaise,
+          totalPayablePaise: openingOutstandingPaise,
+          paidAmountPaise: 0,
+          balancePaise: openingOutstandingPaise,
+          dueDate: new Date(),
+          status: "UNPAID",
+          notes: outstandingNote,
+          publishedAt: new Date(),
+          items: {
+            create: [
+              {
+                itemType: "OTHER_CHARGE",
+                description: outstandingNote,
+                quantity: 1,
+                unitPricePaise: openingOutstandingPaise,
+                amountPaise: openingOutstandingPaise,
+              },
+            ],
+          },
+        },
+      });
+    }
+
     await tx.auditLog.create({
       data: {
         actorId: user.id,
@@ -573,13 +620,20 @@ export async function createTenantAndAssignAction(formData: FormData) {
         action: "TENANT_ONBOARDED",
         entityType: "Tenant",
         entityId: tenant.id,
-        newValue: { tenantCode, fullName, roomNumber: room.roomNumber },
+        newValue: {
+          tenantCode,
+          fullName,
+          roomNumber: room.roomNumber,
+          openingOutstandingPaise,
+        },
       },
     });
   });
 
   revalidatePath("/admin/tenants");
   revalidatePath("/admin/rooms");
+  revalidatePath("/admin/billing");
+  revalidatePath("/admin/payments");
   revalidatePath("/admin/dashboard");
 }
 

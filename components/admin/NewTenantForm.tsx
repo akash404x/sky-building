@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { KeyRound, RefreshCw } from "lucide-react";
 import { formatINR } from "@/lib/money";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 interface VacantRoom {
   id: string;
@@ -31,6 +32,7 @@ export function NewTenantForm({
 }) {
   const [loginEmail, setLoginEmail] = useState("");
   const [tempPassword, setTempPassword] = useState(() => generateTempPassword());
+  const [hasOutstanding, setHasOutstanding] = useState<"no" | "yes">("no");
 
   return (
     <form
@@ -134,12 +136,81 @@ export function NewTenantForm({
         </div>
       </div>
 
-      <button
-        type="submit"
+      {/* Previous / Opening Outstanding Balance Question */}
+      <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Any Previous Outstanding Money?
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              If this tenant already owes any pending balance, it will be added to their account and next monthly bill.
+            </p>
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-200 dark:border-[#1E3355] bg-white dark:bg-[#06122D] p-0.5 text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setHasOutstanding("no")}
+              className={`rounded-md px-3 py-1 transition ${
+                hasOutstanding === "no"
+                  ? "bg-slate-200 dark:bg-[#1E3355] text-slate-900 dark:text-white"
+                  : "text-slate-500"
+              }`}
+            >
+              No
+            </button>
+            <button
+              type="button"
+              onClick={() => setHasOutstanding("yes")}
+              className={`rounded-md px-3 py-1 transition ${
+                hasOutstanding === "yes"
+                  ? "bg-amber-500 text-slate-950 font-semibold"
+                  : "text-slate-500"
+              }`}
+            >
+              Yes
+            </button>
+          </div>
+        </div>
+
+        <input type="hidden" name="hasOutstanding" value={hasOutstanding} />
+
+        {hasOutstanding === "yes" && (
+          <div className="grid gap-3 sm:grid-cols-2 pt-1">
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                Outstanding Amount (₹) *
+              </label>
+              <input
+                name="openingOutstanding"
+                type="number"
+                step="0.01"
+                min="1"
+                required
+                placeholder="e.g. 2000"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#1E3355] bg-white dark:bg-[#06122D] px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                Reason / Note (Optional)
+              </label>
+              <input
+                name="outstandingNote"
+                placeholder="e.g. Previous rent / electricity balance"
+                className="w-full rounded-lg border border-slate-200 dark:border-[#1E3355] bg-white dark:bg-[#06122D] px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      <SubmitButton
+        pendingText="Creating Tenant..."
         className="rounded-lg bg-sky-600 dark:bg-[#00BFFF] px-5 py-2.5 text-sm font-semibold text-white dark:text-slate-950"
       >
         Create Tenant & Assign Room
-      </button>
+      </SubmitButton>
     </form>
   );
 }
