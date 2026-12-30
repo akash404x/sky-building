@@ -1,26 +1,50 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-primary: #F8FAFC;
+  --bg-secondary: #EEF2FF;
+  --bg-card: #FFFFFF;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --border-color: #E2E8F0;
+  --accent-primary: #0284C7;
+  --accent-secondary: #4F46E5;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+.dark {
+  --bg-primary: #030712;
+  --bg-secondary: #070E22;
+  --bg-card: #0B142B;
+  --text-primary: #F8FAFC;
+  --text-secondary: #94A3B8;
+  --border-color: #1A2B4C;
+  --accent-primary: #00D4FF;
+  --accent-secondary: #6366F1;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+}
+
+.dark body {
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -15%, rgba(0, 212, 255, 0.12), transparent),
+    radial-gradient(ellipse 60% 45% at 85% 10%, rgba(99, 102, 241, 0.09), transparent);
+  background-attachment: fixed;
+}
+
+/* Subtle futuristic card glow on hover */
+.dark .sb-card {
+  background: linear-gradient(180deg, rgba(13, 24, 52, 0.92) 0%, rgba(9, 17, 39, 0.96) 100%);
+  border-color: rgba(56, 189, 248, 0.14);
+  box-shadow: 0 8px 30px -12px rgba(0, 0, 0, 0.65);
+}
+
+.dark .sb-card:hover {
+  border-color: rgba(0, 212, 255, 0.35);
 }
