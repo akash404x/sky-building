@@ -6,6 +6,7 @@ import { getEnv, isSimulatorAllowed } from "@/lib/env";
 import { applyPaymentToBalance } from "@/lib/money";
 import { getCurrentYearIST, nextSequenceCode } from "@/lib/sequence";
 import { sendReceiptEmail } from "@/services/email.service";
+import { deletePrivateFile } from "@/services/storage.service";
 
 function getRazorpayClient() {
   const env = getEnv();
@@ -226,6 +227,8 @@ export async function settleCapturedPayment(params: {
           gatewayPaymentId: params.gatewayPaymentId ?? prePayment.gatewayPaymentId,
           gatewaySignature: params.gatewaySignature ?? prePayment.gatewaySignature,
           verifiedById: params.actorId,
+          // Remove screenshot reference once verified to free storage
+          proofUrl: null,
         },
       });
 
@@ -340,6 +343,13 @@ export async function settleCapturedPayment(params: {
     },
     { maxWait: 10000, timeout: 30000 }
   );
+
+  // Auto-delete payment screenshot from R2/storage once verified to free space
+  if (prePayment.proofUrl) {
+    void deletePrivateFile(prePayment.proofUrl).catch((err) =>
+      console.error("[payment] Failed to delete verified screenshot:", err)
+    );
+  }
 
   // Non-blocking notification & audit log so verification returns fast
   if (prePayment.tenant.userId) {

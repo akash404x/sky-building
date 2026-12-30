@@ -23,6 +23,20 @@ function formatMoneyPDF(paise: number): string {
   })}`;
 }
 
+function getReceiptBaseUrl(): string {
+  const configured = getEnv().NEXT_PUBLIC_APP_URL?.trim();
+  if (configured && !configured.includes("localhost") && !configured.includes("127.0.0.1")) {
+    return configured.replace(/\/$/, "");
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  }
+  if (process.env.NODE_ENV === "production") {
+    return "https://skybuilding.in";
+  }
+  return configured || "http://localhost:3000";
+}
+
 export async function generateReceiptPDF(receiptId: string): Promise<Buffer> {
   const receipt = await prisma.receipt.findUnique({
     where: { id: receiptId },
@@ -47,7 +61,7 @@ export async function generateReceiptPDF(receiptId: string): Promise<Buffer> {
 
   const building = receipt.bill?.building;
   const room = receipt.bill?.room;
-  const verifyUrl = `${getEnv().NEXT_PUBLIC_APP_URL}/receipts/verify/${receipt.verificationToken}`;
+  const verifyUrl = `${getReceiptBaseUrl()}/receipts/verify/${receipt.verificationToken}`;
   const qrBuffer = await QRCode.toBuffer(verifyUrl, {
     width: 110,
     margin: 1,
@@ -168,12 +182,12 @@ export async function generateReceiptPDF(receiptId: string): Promise<Buffer> {
       );
     }
 
-    // Footer
+    // Footer (lineBreak: false prevents pdfkit from spilling onto a blank page 2)
     doc.fillColor("#94A3B8").fontSize(8).font("Helvetica").text(
       "This is a computer-generated receipt from Sky Building Management Platform.",
       48,
-      doc.page.height - 56,
-      { align: "center", width: doc.page.width - 96 }
+      doc.page.height - 62,
+      { align: "center", width: doc.page.width - 96, lineBreak: false }
     );
 
     doc.end();

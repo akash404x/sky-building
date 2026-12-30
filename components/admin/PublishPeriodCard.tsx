@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle2, Loader2, QrCode, Send } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, QrCode, RotateCcw, Send } from "lucide-react";
 
 interface PublishPeriodCardProps {
   billingPeriod: string;
@@ -11,6 +11,7 @@ interface PublishPeriodCardProps {
   draftBillCount: number;
   missingQrCount: number;
   onPublish: (billingPeriod: string) => Promise<{ ok: boolean; message: string }>;
+  onUnpublish: (billingPeriod: string) => Promise<{ ok: boolean; message: string }>;
 }
 
 export function PublishPeriodCard({
@@ -20,9 +21,11 @@ export function PublishPeriodCard({
   draftBillCount,
   missingQrCount,
   onPublish,
+  onUnpublish,
 }: PublishPeriodCardProps) {
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
+  const [reverting, setReverting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const blockedByQr = hasDraft && missingQrCount > 0;
@@ -48,6 +51,26 @@ export function PublishPeriodCard({
     }
   }
 
+  async function handleUnpublish() {
+    if (reverting) return;
+    setReverting(true);
+    setFeedback(null);
+    try {
+      const res = await onUnpublish(billingPeriod);
+      setFeedback(res);
+      if (res.ok) {
+        router.refresh();
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : "Failed to move back to draft.",
+      });
+    } finally {
+      setReverting(false);
+    }
+  }
+
   return (
     <div className="rounded-xl border border-slate-200 dark:border-[#1E3355] bg-white dark:bg-[#0B1736] p-4 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -65,7 +88,7 @@ export function PublishPeriodCard({
           </p>
         </div>
 
-        {hasDraft && (
+        {hasDraft ? (
           <button
             type="button"
             disabled={submitting || blockedByQr || nothingToPublish}
@@ -85,6 +108,25 @@ export function PublishPeriodCard({
                   : buildingNames.length > 1
                   ? "Publish All Buildings"
                   : "Publish Bills"}
+              </>
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={reverting}
+            onClick={handleUnpublish}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 disabled:opacity-50 transition"
+          >
+            {reverting ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Moving...
+              </>
+            ) : (
+              <>
+                <RotateCcw className="h-3.5 w-3.5" />
+                Move to Pending (Draft)
               </>
             )}
           </button>

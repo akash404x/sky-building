@@ -1,7 +1,12 @@
+import { Trash2 } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { formatINR } from "@/lib/money";
 import { getCurrentBillingPeriodIST } from "@/lib/sequence";
-import { approveReadingAction, recordMeterReadingSafeAction } from "@/app/admin/actions";
+import {
+  approveReadingAction,
+  deleteMeterReadingAction,
+  recordMeterReadingSafeAction,
+} from "@/app/admin/actions";
 import { ReadingsPeriodForm } from "@/components/admin/ReadingsPeriodForm";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 
@@ -62,6 +67,7 @@ export default async function AdminReadingsPage() {
               <th className="px-4 py-3">Units</th>
               <th className="px-4 py-3">Amount</th>
               <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3 text-right">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 dark:divide-[#1E3355]">
@@ -89,6 +95,18 @@ export default async function AdminReadingsPage() {
                   ) : (
                     <span className="text-emerald-500 font-medium">{r.approvalStatus}</span>
                   )}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <form action={deleteMeterReadingAction.bind(null, r.id)}>
+                    <SubmitButton
+                      pendingText="Deleting..."
+                      title="Delete reading"
+                      className="rounded-md border border-red-500/40 bg-red-500/5 px-2.5 py-1 text-xs font-medium text-red-500 hover:bg-red-500/15"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </SubmitButton>
+                  </form>
                 </td>
               </tr>
             ))}

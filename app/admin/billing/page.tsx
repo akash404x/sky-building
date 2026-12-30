@@ -4,6 +4,7 @@ import { compareBillingPeriodsDesc, getCurrentBillingPeriodIST } from "@/lib/seq
 import {
   generateBillsAction,
   publishPeriodAction,
+  unpublishPeriodAction,
 } from "@/app/admin/actions";
 import { BillQrUploader } from "@/components/admin/BillQrUploader";
 import { BulkBillQrUploader } from "@/components/admin/BulkBillQrUploader";
@@ -104,6 +105,7 @@ export default async function AdminBillingPage() {
                 draftBillCount={periodDraftBills.length}
                 missingQrCount={missingQrCount}
                 onPublish={publishPeriodAction}
+                onUnpublish={unpublishPeriodAction}
               />
             );
           })}

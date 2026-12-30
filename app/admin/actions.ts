@@ -704,6 +704,43 @@ export async function approveReadingAction(readingId: string) {
   revalidatePath("/admin/readings");
 }
 
+export async function deleteMeterReadingAction(readingId: string) {
+  const user = await requireRoles(["SUPER_ADMIN", "ADMIN"]);
+
+  const reading = await prisma.meterReading.findUnique({
+    where: { id: readingId },
+    include: { meter: { select: { id: true, currentReading: true, meterNumber: true } } },
+  });
+  if (!reading) return;
+
+  await prisma.meterReading.delete({ where: { id: reading.id } });
+
+  // Roll back the meter's current reading if we just deleted the latest reading
+  if (reading.meter.currentReading === reading.currentReading) {
+    await prisma.meter.update({
+      where: { id: reading.meter.id },
+      data: { currentReading: reading.previousReading },
+    });
+  }
+
+  void recordAuditLog({
+    actorId: user.id,
+    actorRole: user.role,
+    action: "METER_READING_DELETED",
+    entityType: "MeterReading",
+    entityId: reading.id,
+    previousValue: {
+      meterNumber: reading.meter.meterNumber,
+      billingPeriod: reading.billingPeriod,
+      currentReading: reading.currentReading,
+    },
+  });
+
+  revalidatePath("/admin/readings");
+  revalidatePath("/admin/meters");
+  revalidatePath("/staff/readings");
+}
+
 export async function generateBillsAction(
   formData: FormData
 ): Promise<{ ok: boolean; message: string }> {
@@ -819,6 +856,64 @@ export async function publishPeriodAction(
       ok: false,
       message:
         err instanceof Error ? err.message : "Failed to publish bills. Please try again.",
+    };
+  }
+}
+
+export async function unpublishPeriodAction(
+  billingPeriod: string
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    const user = await requireRoles(["SUPER_ADMIN", "ADMIN"]);
+
+    const paidBillsCount = await prisma.bill.count({
+      where: { billingPeriod, paidAmountPaise: { gt: 0 } },
+    });
+    if (paidBillsCount > 0) {
+      return {
+        ok: false,
+        message: `Cannot move ${billingPeriod} back to draft because ${paidBillsCount} bill(s) already have payments recorded.`,
+      };
+    }
+
+    const [cyclesRes, billsRes] = await Promise.all([
+      prisma.billingCycle.updateMany({
+        where: { billingPeriod, status: "PUBLISHED" },
+        data: { status: "DRAFT", publishedAt: null },
+      }),
+      prisma.bill.updateMany({
+        where: {
+          billingPeriod,
+          status: { in: ["UNPAID", "PUBLISHED", "OVERDUE"] },
+          paidAmountPaise: 0,
+        },
+        data: { status: "DRAFT", publishedAt: null },
+      }),
+    ]);
+
+    void recordAuditLog({
+      actorId: user.id,
+      actorRole: user.role,
+      action: "BILLING_PERIOD_UNPUBLISHED",
+      entityType: "BillingCycle",
+      entityId: billingPeriod,
+      newValue: { cyclesReverted: cyclesRes.count, billsReverted: billsRes.count },
+    });
+
+    revalidatePath("/admin/billing");
+    revalidatePath("/admin/dashboard");
+    revalidatePath("/tenant/dashboard");
+    revalidatePath("/tenant/current-bill");
+
+    return {
+      ok: true,
+      message: `Moved ${billingPeriod} (${billsRes.count} bill(s)) back to Draft / Pending.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message:
+        err instanceof Error ? err.message : "Failed to move bills back to draft.",
     };
   }
 }
