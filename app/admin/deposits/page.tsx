@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { formatINR } from "@/lib/money";
 import { formatDateIST } from "@/lib/utils";
 import { settleDepositAction } from "@/app/admin/actions";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
@@ -72,12 +73,12 @@ export default async function AdminDepositsPage() {
               className="rounded-lg border border-slate-200 dark:border-[#1E3355] bg-slate-50 dark:bg-[#06122D] px-3 py-2 text-sm"
             />
           </div>
-          <button
-            type="submit"
+          <SubmitButton
+            pendingText="Settling..."
             className="rounded-lg bg-sky-600 dark:bg-[#00BFFF] px-4 py-2 text-xs font-semibold text-white dark:text-slate-950"
           >
             Calculate & Settle Deposit
-          </button>
+          </SubmitButton>
         </form>
       )}
 

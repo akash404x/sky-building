@@ -48,3 +48,15 @@ body {
 .dark .sb-card:hover {
   border-color: rgba(0, 212, 255, 0.35);
 }
+
+@keyframes navProgress {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(120%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { updateComplaintStatusAction } from "@/app/admin/actions";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
@@ -44,12 +45,12 @@ export default async function StaffTasksPage() {
                 placeholder="Work completed note"
                 className="flex-1 rounded-lg border border-slate-200 dark:border-[#1E3355] bg-slate-50 dark:bg-[#06122D] px-3 py-1.5 text-xs"
               />
-              <button
-                type="submit"
+              <SubmitButton
+                pendingText="Updating..."
                 className="rounded-lg bg-sky-600 dark:bg-[#00BFFF] px-3 py-1.5 text-xs font-semibold text-white dark:text-slate-950"
               >
                 Update
-              </button>
+              </SubmitButton>
             </form>
           </div>
         ))}

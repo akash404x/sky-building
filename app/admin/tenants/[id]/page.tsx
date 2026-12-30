@@ -8,6 +8,7 @@ import {
   cancelUserPasswordResetAction,
   enableUserPasswordResetAction,
 } from "@/app/admin/actions";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
@@ -59,24 +60,24 @@ export default async function AdminTenantDetailPage({
                       Password Reset Enabled
                     </span>
                     <form action={cancelUserPasswordResetAction.bind(null, tenant.user.id)}>
-                      <button
-                        type="submit"
+                      <SubmitButton
+                        pendingText="Cancelling..."
                         className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-[#1E3355] px-2 py-0.5 text-[11px] text-slate-500 hover:text-red-500"
                       >
                         <X className="h-3 w-3" />
                         Cancel
-                      </button>
+                      </SubmitButton>
                     </form>
                   </div>
                 ) : (
                   <form action={enableUserPasswordResetAction.bind(null, tenant.user.id)}>
-                    <button
-                      type="submit"
+                    <SubmitButton
+                      pendingText="Enabling..."
                       className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:bg-amber-500/20"
                     >
                       <KeyRound className="h-3 w-3" />
                       Reset Password
-                    </button>
+                    </SubmitButton>
                   </form>
                 )}
               </div>

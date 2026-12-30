@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { formatDateTimeIST } from "@/lib/utils";
 import { sendTenantMessageAction } from "@/app/tenant/actions";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
@@ -57,12 +58,12 @@ export default async function TenantMessagesPage() {
             placeholder="Type your message to the building owner..."
             className="flex-1 rounded-lg border border-slate-200 dark:border-[#1E3355] bg-slate-50 dark:bg-[#06122D] px-3 py-2 text-sm"
           />
-          <button
-            type="submit"
+          <SubmitButton
+            pendingText="Sending..."
             className="rounded-lg bg-sky-600 dark:bg-[#00BFFF] px-4 py-2 text-sm font-semibold text-white dark:text-slate-950"
           >
             Send
-          </button>
+          </SubmitButton>
         </form>
       </div>
     </div>

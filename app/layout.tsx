@@ -1,8 +1,10 @@
+import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
+import { NavigationProgressBar } from "@/components/ui/NavigationProgressBar";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -38,7 +40,12 @@ export default function RootLayout({
     <html lang="en" className="dark" suppressHydrationWarning>
       <body className={`${inter.variable} antialiased min-h-screen`}>
         <ThemeProvider>
-          <LanguageProvider>{children}</LanguageProvider>
+          <LanguageProvider>
+            <Suspense fallback={null}>
+              <NavigationProgressBar />
+            </Suspense>
+            {children}
+          </LanguageProvider>
         </ThemeProvider>
       </body>
     </html>

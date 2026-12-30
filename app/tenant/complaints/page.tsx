@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth";
 import { formatDateTimeIST } from "@/lib/utils";
 import { createComplaintAction } from "@/app/tenant/actions";
+import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const dynamic = "force-dynamic";
 
@@ -69,12 +70,12 @@ export default async function TenantComplaintsPage() {
           placeholder="Describe the issue..."
           className="w-full rounded-lg border border-slate-200 dark:border-[#1E3355] bg-slate-50 dark:bg-[#06122D] px-3 py-2 text-sm"
         />
-        <button
-          type="submit"
+        <SubmitButton
+          pendingText="Submitting..."
           className="rounded-lg bg-sky-600 dark:bg-[#00BFFF] px-4 py-2 text-xs font-semibold text-white dark:text-slate-950"
         >
           Submit Complaint
-        </button>
+        </SubmitButton>
       </form>
 
       <div className="space-y-3">
