@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ComplaintStatus, ExpenseCategory, PaymentMethod } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { hashPassword, recordAuditLog, requireRoles } from "@/lib/auth";
+import { hashPassword, recordAuditLog, requireRoles, verifyPassword } from "@/lib/auth";
 import { rupeesToPaise } from "@/lib/money";
 import { nextSequenceCode } from "@/lib/sequence";
 import { parseFacilitiesFromForm } from "@/lib/facilities";
@@ -85,6 +85,136 @@ export async function createBuildingAction(formData: FormData) {
   revalidatePath("/admin/rooms");
   revalidatePath("/admin/dashboard");
   revalidatePath("/building");
+}
+
+export async function updateBuildingAction(formData: FormData) {
+  const buildingId = String(formData.get("buildingId") ?? "").trim();
+  const name = String(formData.get("name") ?? "").trim();
+  const address = String(formData.get("address") ?? "").trim();
+  const ownerName = String(formData.get("ownerName") ?? "").trim() || "Sky Building Owner";
+  const contactNumber = String(formData.get("contactNumber") ?? "").trim();
+  const email = String(formData.get("email") ?? "").trim();
+
+  if (!buildingId || !name || !address) {
+    throw new Error("Building ID, name, and address are required");
+  }
+
+  const user = await requireRoles(["SUPER_ADMIN", "ADMIN"]);
+
+  const updated = await prisma.building.update({
+    where: { id: buildingId },
+    data: {
+      name,
+      address,
+      ownerName,
+      contactNumber,
+      email: email || user.email,
+    },
+    select: { id: true, code: true, name: true },
+  });
+
+  void recordAuditLog({
+    actorId: user.id,
+    actorRole: user.role,
+    action: "BUILDING_UPDATED",
+    entityType: "Building",
+    entityId: updated.id,
+    newValue: { code: updated.code, name, address, ownerName, contactNumber },
+  });
+
+  revalidatePath("/admin/buildings");
+  revalidatePath("/admin/floors");
+  revalidatePath("/admin/rooms");
+  revalidatePath("/admin/dashboard");
+  revalidatePath("/building");
+}
+
+export async function deleteBuildingAction(formData: FormData) {
+  const buildingId = String(formData.get("buildingId") ?? "").trim();
+  const password = String(formData.get("password") ?? "");
+
+  if (!buildingId) {
+    throw new Error("Building ID is required");
+  }
+  if (!password) {
+    throw new Error("Admin password is required to delete a building");
+  }
+
+  const user = await requireRoles(["SUPER_ADMIN", "ADMIN"]);
+
+  const [dbUser, building] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: user.id },
+      select: { passwordHash: true },
+    }),
+    prisma.building.findUnique({
+      where: { id: buildingId },
+      include: {
+        tenancies: {
+          where: { status: { in: ["ACTIVE", "NOTICE_PERIOD"] } },
+          select: { id: true },
+        },
+        bills: {
+          select: {
+            paymentQrKey: true,
+            payments: { select: { proofUrl: true } },
+            receipts: { select: { pdfStorageKey: true } },
+          },
+        },
+        documents: { select: { storageKey: true } },
+      },
+    }),
+  ]);
+
+  if (!dbUser || !(await verifyPassword(password, dbUser.passwordHash))) {
+    throw new Error("Incorrect admin password. Building was not deleted.");
+  }
+
+  if (!building) {
+    throw new Error("Building not found");
+  }
+
+  if (building.tenancies.length > 0) {
+    throw new Error(
+      `Cannot delete "${building.name}" because it has active tenant(s). Move out or remove active tenants first.`
+    );
+  }
+
+  // Delete any stored R2/local files belonging to this building
+  const fileKeys = new Set<string>();
+  for (const b of building.bills) {
+    if (b.paymentQrKey) fileKeys.add(b.paymentQrKey);
+    for (const p of b.payments) if (p.proofUrl) fileKeys.add(p.proofUrl);
+    for (const r of b.receipts) if (r.pdfStorageKey) fileKeys.add(r.pdfStorageKey);
+  }
+  for (const d of building.documents) {
+    if (d.storageKey) fileKeys.add(d.storageKey);
+  }
+  for (const key of fileKeys) {
+    await deletePrivateFile(key);
+  }
+
+  // Cascades floors, rooms, meters, billingCycles, bills, etc.
+  await prisma.building.delete({ where: { id: building.id } });
+
+  void recordAuditLog({
+    actorId: user.id,
+    actorRole: user.role,
+    action: "BUILDING_DELETED",
+    entityType: "Building",
+    entityId: building.id,
+    previousValue: { code: building.code, name: building.name },
+  });
+
+  revalidatePath("/admin/buildings");
+  revalidatePath("/admin/floors");
+  revalidatePath("/admin/rooms");
+  revalidatePath("/admin/meters");
+  revalidatePath("/admin/billing");
+  revalidatePath("/admin/dashboard");
+  revalidatePath("/admin/storage");
+  revalidatePath("/building");
+  revalidatePath("/available-rooms");
 }
 
 export async function createFloorAction(formData: FormData) {

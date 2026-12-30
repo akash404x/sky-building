@@ -2,6 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { formatINR } from "@/lib/money";
 import { createBuildingAction } from "@/app/admin/actions";
+import { BuildingActions } from "@/components/admin/BuildingActions";
 import { SubmitButton } from "@/components/ui/SubmitButton";
 
 export const dynamic = "force-dynamic";
@@ -134,12 +135,25 @@ export default async function AdminBuildingsPage() {
                     {building.address} • {building.floors.length} floors
                   </p>
                 </div>
-                <Link
-                  href="/admin/floors"
-                  className="text-xs font-medium text-sky-600 dark:text-[#00BFFF] hover:underline"
-                >
-                  + Add Floor
-                </Link>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Link
+                    href="/admin/floors"
+                    className="text-xs font-medium text-sky-600 dark:text-[#00BFFF] hover:underline"
+                  >
+                    + Add Floor
+                  </Link>
+                  <BuildingActions
+                    building={{
+                      id: building.id,
+                      code: building.code,
+                      name: building.name,
+                      address: building.address,
+                      ownerName: building.ownerName,
+                      contactNumber: building.contactNumber,
+                      email: building.email,
+                    }}
+                  />
+                </div>
               </div>
 
               {building.floors.map((floor) => (
